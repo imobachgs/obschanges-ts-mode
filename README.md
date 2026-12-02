@@ -1,23 +1,23 @@
-# susechanges-ts-mode
+# obschanges-ts-mode
 
 An Emacs major mode for (open)SUSE `.changes` files, built on the
-[tree-sitter-susechanges](https://github.com/imobachgs/tree-sitter-susechanges) grammar.
+[tree-sitter-obschanges](https://github.com/imobachgs/tree-sitter-obschanges) grammar.
 
 ## Requirements
 
 - Emacs 29.1 or later, built with tree-sitter support.
-- The `susechanges` grammar. Install it with:
+- The `obschanges` grammar. Install it with:
 
-  `M-x treesit-install-language-grammar RET susechanges RET`
+  `M-x treesit-install-language-grammar RET obschanges RET`
 
 ## Installation
 
 ```elisp
-(add-to-list 'load-path "/path/to/susechanges-ts-mode")
-(require 'susechanges-ts-mode)
+(add-to-list 'load-path "/path/to/obschanges-ts-mode")
+(require 'obschanges-ts-mode)
 ```
 
-Files ending in `.changes` open in `susechanges-ts-mode` automatically.
+Files ending in `.changes` open in `obschanges-ts-mode` automatically.
 
 ## Features
 
@@ -30,8 +30,8 @@ Files ending in `.changes` open in `susechanges-ts-mode` automatically.
 ## Tests
 
 ```
-emacs -Q --batch -L . -l test/susechanges-ts-mode-tests.el -f ert-run-tests-batch-and-exit
+emacs -Q --batch -L . -l test/obschanges-ts-mode-tests.el -f ert-run-tests-batch-and-exit
 ```
 
-Tests are skipped if the grammar is not installed. Set `SUSECHANGES_GRAMMAR_DIR` to a directory
-containing `libtree-sitter-susechanges.so` to use a grammar outside the default load path.
+Tests are skipped if the grammar is not installed. Set `OBSCHANGES_GRAMMAR_DIR` to a directory
+containing `libtree-sitter-obschanges.so` to use a grammar outside the default load path.

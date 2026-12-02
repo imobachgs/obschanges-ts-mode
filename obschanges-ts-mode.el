@@ -32,6 +32,118 @@
 (add-to-list 'treesit-language-source-alist
              '(obschanges "https://github.com/imobachgs/tree-sitter-obschanges"))
 
+(defgroup obschanges nil
+  "Major mode for (open)SUSE changes files."
+  :group 'languages
+  :prefix "obschanges-ts-mode-")
+
+(defun obschanges-ts-mode--github-url (text)
+  "Return the GitHub issue URL for the `gh#owner/repo#N' reference TEXT."
+  (when (string-match "\\`gh#\\([^/#]+/[^/#]+\\)#\\([0-9]+\\)\\'" text)
+    (format "https://github.com/%s/issues/%s"
+            (match-string 1 text) (match-string 2 text))))
+
+(defun obschanges-ts-mode--cve-url (text)
+  "Return the CVE record URL for the `CVE-YYYY-NNNN' reference TEXT."
+  (when (string-match-p "\\`CVE-[0-9]+-[0-9]+\\'" text)
+    (concat "https://www.cve.org/CVERecord?id=" text)))
+
+(defconst obschanges-ts-mode-default-reference-urls
+  `(("bsc" . "https://bugzilla.suse.com/show_bug.cgi?id={id}")
+    ("boo" . "https://bugzilla.opensuse.org/show_bug.cgi?id={id}")
+    ("jsc" . "https://jira.suse.com/browse/{id}")
+    ("gh" . obschanges-ts-mode--github-url)
+    ("CVE" . obschanges-ts-mode--cve-url))
+  "Built-in mapping from reference prefixes to URLs.
+See `obschanges-ts-mode-reference-urls' for the format.")
+
+(defcustom obschanges-ts-mode-reference-urls nil
+  "Mapping from reference prefixes to URLs, tried before the defaults.
+
+Each element is (PREFIX . TARGET).  PREFIX is the text before the `#'
+of a reference (for example \"bsc\" for `bsc#12345'), or \"CVE\" for
+CVE identifiers.  TARGET is either:
+
+- a string template, where {id} is replaced with the text after the `#';
+- a function called with the whole reference text, which returns a URL
+  string or nil when no link is wanted.
+
+Entries here take precedence over `obschanges-ts-mode-default-reference-urls'.
+After changing it, refontify open buffers with `font-lock-flush'."
+  :type '(alist :key-type (string :tag "Prefix")
+                :value-type (choice (string :tag "URL template with {id}")
+                                    (function :tag "Function")))
+  :group 'obschanges)
+
+(defun obschanges-ts-mode-reference-url (text)
+  "Return the URL for the reference TEXT, or nil if there is none.
+TEXT is a reference such as \"bsc#12345\".  See
+`obschanges-ts-mode-reference-urls'."
+  (let* ((prefix (cond ((string-prefix-p "CVE-" text) "CVE")
+                       ((string-match "\\`\\([^#]+\\)#" text)
+                        (match-string 1 text))))
+         (entry (and prefix
+                     (or (assoc prefix obschanges-ts-mode-reference-urls)
+                         (assoc prefix obschanges-ts-mode-default-reference-urls))))
+         (target (cdr entry)))
+    (condition-case err
+        (cond
+         ((stringp target)
+          (let ((id (if (string-match "#\\(.*\\)\\'" text)
+                        (match-string 1 text)
+                      text)))
+            (string-replace "{id}" id target)))
+         ((functionp target) (funcall target text)))
+      (error
+       (message "obschanges-ts-mode: error resolving `%s': %s"
+                text (error-message-string err))
+       nil))))
+
+(defun obschanges-ts-mode-follow-reference ()
+  "Open the URL of the reference at point with `browse-url'."
+  (interactive)
+  (let* ((pos (point))
+         (node (treesit-node-at pos 'obschanges))
+         (url (and node
+                   (equal (treesit-node-type node) "reference")
+                   (<= (treesit-node-start node) pos)
+                   (< pos (treesit-node-end node))
+                   (obschanges-ts-mode-reference-url
+                    (treesit-node-text node t)))))
+    (unless url
+      (user-error "No reference with a known URL at point"))
+    (browse-url url)))
+
+(defun obschanges-ts-mode-follow-reference-at-mouse (event)
+  "Open the URL of the reference clicked in mouse EVENT."
+  (interactive "e")
+  (mouse-set-point event)
+  (obschanges-ts-mode-follow-reference))
+
+(defvar-keymap obschanges-ts-mode--link-map
+  :doc "Keymap active on clickable references."
+  "<mouse-1>" #'obschanges-ts-mode-follow-reference-at-mouse
+  "<mouse-2>" #'obschanges-ts-mode-follow-reference-at-mouse
+  "RET" #'obschanges-ts-mode-follow-reference)
+
+(defvar-keymap obschanges-ts-mode-map
+  :doc "Keymap for `obschanges-ts-mode'."
+  "C-c C-o" #'obschanges-ts-mode-follow-reference)
+
+(defun obschanges-ts-mode--fontify-reference (node override start end &rest _)
+  "Fontify the `reference' NODE as a link, clickable when it has a URL.
+OVERRIDE, START and END are as in `treesit-font-lock-rules' functions."
+  (treesit-fontify-with-override
+   (max start (treesit-node-start node)) (min end (treesit-node-end node))
+   'link override)
+  (when-let* ((url (obschanges-ts-mode-reference-url (treesit-node-text node t))))
+    (add-text-properties
+     (treesit-node-start node) (treesit-node-end node)
+     (list 'help-echo url
+           'mouse-face 'highlight
+           'follow-link t
+           'keymap obschanges-ts-mode--link-map))))
+
 (defvar obschanges-ts-mode--font-lock-settings
   (treesit-font-lock-rules
    :language 'obschanges
@@ -56,7 +168,7 @@
 
    :language 'obschanges
    :feature 'reference
-   '((reference) @link))
+   '((reference) @obschanges-ts-mode--fontify-reference))
   "Tree-sitter font-lock settings for `obschanges-ts-mode'.")
 
 (defun obschanges-ts-mode--entry-name (node)
@@ -89,6 +201,9 @@ available; install it with M-x treesit-install-language-grammar RET obschanges R
                   (bullet reference)
                   ()
                   ()))
+    (setq-local font-lock-extra-managed-props
+                (append '(help-echo mouse-face follow-link keymap)
+                        font-lock-extra-managed-props))
 
     ;; Navigation: each `change' node is a defun, an imenu entry and a heading.
     (setq-local treesit-defun-type-regexp (rx bos "change" eos))

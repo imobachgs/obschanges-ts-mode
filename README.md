@@ -23,9 +23,28 @@ Files ending in `.changes` open in `obschanges-ts-mode` automatically.
 
 - Font-lock for separators, dates, authors, bullets and references (`bsc#`, `gh#`, `jsc#`,
   `CVE-`...).
+- Clickable references: `mouse-1`/`mouse-2` or `RET` on a reference opens its URL, and `C-c C-o`
+  follows the reference at point (see below).
 - `imenu` listing of change entries.
 - `beginning-of-defun`/`end-of-defun` move between entries; outline support on Emacs 30+.
 - Derived from `text-mode`, so spell-checking and filling work on entry text.
+
+## Reference links
+
+References such as `bsc#12345` are turned into links. These prefixes work out of the box: `bsc`,
+`boo`, `jsc`, `gh` (`gh#owner/repo#42`) and `CVE`. Add your own, or override a default, with
+`obschanges-ts-mode-reference-urls`, an alist from prefix to a URL template (`{id}` is the text
+after `#`) or to a function that receives the whole reference text and returns a URL or nil:
+
+```elisp
+(setq obschanges-ts-mode-reference-urls
+      '(("bnc" . "https://bugzilla.novell.com/show_bug.cgi?id={id}")
+        ("abc" . my-abc-reference-url)))
+```
+
+References with an unknown prefix are highlighted but not clickable. After changing the option, run
+`M-x font-lock-flush` in open buffers. Turning off the `reference` font-lock feature disables the
+links too.
 
 ## Tests
 

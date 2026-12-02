@@ -134,5 +134,127 @@ Tue Dec  1 10:00:00 UTC 2026 - John Roe <john@example.com>
         (should (cl-some (lambda (m) (string-match-p "treesit-install-language-grammar" m))
                          messages))))))
 
+;;; Reference links
+
+(defmacro obschanges-test--with-urls (alist &rest body)
+  "Run BODY with `obschanges-ts-mode-reference-urls' bound to ALIST."
+  `(let ((obschanges-ts-mode-reference-urls ,alist)) ,@body))
+
+(ert-deftest obschanges-ts-mode-test-url-template ()
+  (obschanges-test--with-urls '(("abc" . "https://tracker.example/{id}"))
+    (should (equal (obschanges-ts-mode-reference-url "abc#111")
+                   "https://tracker.example/111"))))
+
+(ert-deftest obschanges-ts-mode-test-url-function ()
+  (obschanges-test--with-urls
+      (list (cons "abc" (lambda (text) (concat "https://x.example/" text))))
+    (should (equal (obschanges-ts-mode-reference-url "abc#111")
+                   "https://x.example/abc#111"))))
+
+(ert-deftest obschanges-ts-mode-test-url-override-default ()
+  (obschanges-test--with-urls '(("bsc" . "https://mine.example/{id}"))
+    (should (equal (obschanges-ts-mode-reference-url "bsc#12345")
+                   "https://mine.example/12345")))
+  (obschanges-test--with-urls nil
+    (should (equal (obschanges-ts-mode-reference-url "bsc#12345")
+                   "https://bugzilla.suse.com/show_bug.cgi?id=12345"))))
+
+(ert-deftest obschanges-ts-mode-test-url-unknown-or-nil ()
+  (obschanges-test--with-urls (list (cons "nil" #'ignore))
+    (should-not (obschanges-ts-mode-reference-url "zzz#1"))
+    (should-not (obschanges-ts-mode-reference-url "nil#1"))
+    (should-not (obschanges-ts-mode-reference-url "plain text"))))
+
+(ert-deftest obschanges-ts-mode-test-url-function-error ()
+  (obschanges-test--with-urls (list (cons "bad" (lambda (_) (error "Boom"))))
+    (cl-letf (((symbol-function 'message) #'ignore))
+      (should-not (obschanges-ts-mode-reference-url "bad#1")))))
+
+(ert-deftest obschanges-ts-mode-test-url-defaults ()
+  (obschanges-test--with-urls nil
+    (dolist (case '(("bsc#12345" . "https://bugzilla.suse.com/show_bug.cgi?id=12345")
+                    ("boo#7" . "https://bugzilla.opensuse.org/show_bug.cgi?id=7")
+                    ("jsc#PED-17039" . "https://jira.suse.com/browse/PED-17039")
+                    ("gh#agama-project/agama#42"
+                     . "https://github.com/agama-project/agama/issues/42")
+                    ("CVE-2024-12345" . "https://www.cve.org/CVERecord?id=CVE-2024-12345")))
+      (should (equal (obschanges-ts-mode-reference-url (car case)) (cdr case))))))
+
+(ert-deftest obschanges-ts-mode-test-clickable-properties ()
+  (obschanges-test--with-urls nil
+    (obschanges-test--with-buffer
+     (re-search-forward "bsc#12948")
+     (let ((pos (match-beginning 0)))
+       (should (equal (get-text-property pos 'help-echo)
+                      "https://bugzilla.suse.com/show_bug.cgi?id=12948"))
+       (should (eq (get-text-property pos 'mouse-face) 'highlight))
+       (should (eq (lookup-key (get-text-property pos 'keymap) (kbd "RET"))
+                   'obschanges-ts-mode-follow-reference))
+       (should (eq (lookup-key (get-text-property pos 'keymap) [mouse-2])
+                   'obschanges-ts-mode-follow-reference-at-mouse))
+       (should (eq (get-text-property pos 'face) 'link))))))
+
+(ert-deftest obschanges-ts-mode-test-unmapped-reference-inert ()
+  (obschanges-test--with-urls nil
+    (obschanges-test--with-buffer
+     (re-search-forward "abc#111")
+     (let ((pos (match-beginning 0)))
+       (should (eq (get-text-property pos 'face) 'link))
+       (should-not (get-text-property pos 'keymap))
+       (should-not (get-text-property pos 'help-echo))))))
+
+(ert-deftest obschanges-ts-mode-test-follow-command ()
+  (obschanges-test--with-urls nil
+    (obschanges-test--with-buffer
+     (let (opened)
+       (cl-letf (((symbol-function 'browse-url) (lambda (url &rest _) (setq opened url))))
+         (re-search-forward "bsc#12948")
+         (goto-char (+ (match-beginning 0) 2))
+         (should (eq (key-binding (kbd "C-c C-o")) 'obschanges-ts-mode-follow-reference))
+         (call-interactively #'obschanges-ts-mode-follow-reference)
+         (should (equal opened "https://bugzilla.suse.com/show_bug.cgi?id=12948"))
+         (setq opened nil)
+         (goto-char (point-min))
+         (should-error (obschanges-ts-mode-follow-reference) :type 'user-error)
+         (re-search-forward "Fix crash")
+         (should-error (obschanges-ts-mode-follow-reference) :type 'user-error)
+         (should-not opened))))))
+
+(ert-deftest obschanges-ts-mode-test-mouse-click ()
+  (obschanges-test--with-urls nil
+    (obschanges-test--with-buffer
+     (let (opened)
+       (cl-letf (((symbol-function 'browse-url) (lambda (url &rest _) (setq opened url)))
+                 ((symbol-function 'mouse-set-point)
+                  (lambda (_event &rest _) (re-search-forward "bsc#12948") (backward-char 3))))
+         (obschanges-ts-mode-follow-reference-at-mouse nil)
+         (should (equal opened "https://bugzilla.suse.com/show_bug.cgi?id=12948")))))))
+
+(ert-deftest obschanges-ts-mode-test-links-follow-feature ()
+  (obschanges-test--with-urls nil
+    (obschanges-test--with-buffer
+     (setq-local treesit-font-lock-level 1)
+     (treesit-font-lock-recompute-features)
+     (font-lock-flush)
+     (font-lock-ensure)
+     (re-search-forward "bsc#12948")
+     (should-not (get-text-property (match-beginning 0) 'keymap))
+     (should-not (get-text-property (match-beginning 0) 'help-echo)))))
+
+(ert-deftest obschanges-ts-mode-test-links-track-edits ()
+  (obschanges-test--with-urls nil
+    (obschanges-test--with-buffer
+     (re-search-forward "bsc#12948")
+     (let ((pos (match-beginning 0)))
+       (replace-match "bsc#54321")
+       (font-lock-ensure)
+       (should (equal (get-text-property pos 'help-echo)
+                      "https://bugzilla.suse.com/show_bug.cgi?id=54321"))
+       (goto-char pos)
+       (re-search-forward "bsc#54321")
+       (replace-match "xsc#54321")
+       (font-lock-ensure)
+       (should-not (get-text-property pos 'keymap))))))
+
 (provide 'obschanges-ts-mode-tests)
 ;;; obschanges-ts-mode-tests.el ends here

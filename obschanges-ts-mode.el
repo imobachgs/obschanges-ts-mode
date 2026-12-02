@@ -186,6 +186,46 @@ The label is made of the entry date and the name of its author."
   "Return non-nil if NODE is an outline heading, i.e. a `change' entry."
   (equal (treesit-node-type node) "change"))
 
+(defun obschanges-ts-mode--current-time ()
+  "Return the current time.  A separate function so tests can stub it."
+  (current-time))
+
+(defun obschanges-ts-mode--now-string ()
+  "Return the current UTC date and time in the format of changes files.
+For example: \"Wed Dec  2 07:06:28 UTC 2026\".  Weekday and month are always
+in English, whatever the user's locale."
+  (let ((system-time-locale "C"))
+    (format-time-string "%a %b %e %H:%M:%S UTC %Y"
+                        (obschanges-ts-mode--current-time) t)))
+
+;;;###autoload
+(defun obschanges-ts-mode-now ()
+  "Set the datetime of the entry at point to the current time.
+The new value is in UTC.  The rest of the entry header is not modified."
+  (interactive)
+  (let* ((pos (point))
+         (leaf (treesit-node-at pos 'obschanges))
+         (entry (and leaf
+                     (treesit-parent-until
+                      leaf (lambda (n) (equal (treesit-node-type n) "change")) t)))
+         (datetime (and entry (treesit-search-subtree entry "\\`datetime\\'"))))
+    (unless datetime
+      (user-error "Point is not in a change entry with a datetime"))
+    (let* ((start (treesit-node-start datetime))
+           (end (treesit-node-end datetime))
+           (new (obschanges-ts-mode--now-string))
+           ;; How many characters longer (or shorter) the new datetime is than
+           ;; the old one.  Usually 0, but the old text may be formatted
+           ;; differently (e.g. "Dec 2" with a single space).  Text after the
+           ;; datetime shifts by this amount, so point must be moved with it.
+           (delta (- (length new) (- end start))))
+      (goto-char start)
+      (delete-region start end)
+      (insert new)
+      ;; Keep point where it was relative to the text around the datetime.
+      (goto-char (cond ((>= pos end) (+ pos delta))
+                       (t (min pos (+ start (length new)))))))))
+
 ;;;###autoload
 (define-derived-mode obschanges-ts-mode text-mode "OBS-Changes"
   "Major mode for editing (open)SUSE changes files, powered by tree-sitter."

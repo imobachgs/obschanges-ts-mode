@@ -46,6 +46,18 @@ References with an unknown prefix are highlighted but not clickable. After chang
 `M-x font-lock-flush` in open buffers. Turning off the `reference` font-lock feature disables the
 links too.
 
+## Updating the datetime
+
+`M-x obschanges-ts-mode-now` replaces the datetime in the header of the entry at point with the
+current time, in UTC and in the format of changes files (`Wed Dec  2 07:06:28 UTC 2026`). It is
+not bound to any key by default; bind it to whatever you like:
+
+```elisp
+(use-package obschanges-ts-mode
+  :bind (:map obschanges-ts-mode-map
+         ("C-c C-d" . obschanges-ts-mode-now)))
+```
+
 ## Tests
 
 ```

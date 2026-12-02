@@ -256,5 +256,89 @@ Tue Dec  1 10:00:00 UTC 2026 - John Roe <john@example.com>
        (font-lock-ensure)
        (should-not (get-text-property pos 'keymap))))))
 
+;;; Entry timestamp
+
+(defun obschanges-test--stub-time (year month day)
+  "Return a time for YEAR-MONTH-DAY 07:06:28 UTC."
+  (encode-time (list 28 6 7 day month year nil nil t)))
+
+(defmacro obschanges-test--at-time (time &rest body)
+  "Run BODY with the current time stubbed to TIME."
+  `(cl-letf (((symbol-function 'obschanges-ts-mode--current-time) (lambda () ,time)))
+     ,@body))
+
+(ert-deftest obschanges-ts-mode-test-now-refreshes-header ()
+  (obschanges-test--with-buffer
+   (obschanges-test--at-time (obschanges-test--stub-time 2027 1 5)
+     (re-search-forward "John Roe")
+     (obschanges-ts-mode-now)
+     (should (string-match-p
+              "^Tue Jan  5 07:06:28 UTC 2027 - John Roe <john@example.com>$"
+              (buffer-string))))))
+
+(ert-deftest obschanges-ts-mode-test-now-only-entry-at-point ()
+  (obschanges-test--with-buffer
+   (let ((before (buffer-string)))
+     (obschanges-test--at-time (obschanges-test--stub-time 2026 12 15)
+       (re-search-forward "Fix crash")
+       (obschanges-ts-mode-now)
+       (let ((after (buffer-string)))
+         (should (string-match-p "^Tue Dec 15 07:06:28 UTC 2026 - Jane Doe" after))
+         (should (string-match-p "^Tue Dec  1 10:00:00 UTC 2026 - John Roe" after))
+         (should-not (equal before after)))))))
+
+(ert-deftest obschanges-ts-mode-test-now-keeps-rest-and-point ()
+  (obschanges-test--with-buffer
+   (obschanges-test--at-time (obschanges-test--stub-time 2026 12 2)
+     (re-search-forward "continued line")
+     (let ((offset (- (point) (point-min)))
+           (tail (buffer-substring (point) (point-max))))
+       (obschanges-ts-mode-now)
+       (should (= (point) (+ (point-min) offset)))
+       (should (equal (buffer-substring (point) (point-max)) tail))
+       (should (equal (buffer-substring (point-min) (+ (point-min) 67 1))
+                      (concat (make-string 67 ?-) "\n")))))))
+
+(ert-deftest obschanges-ts-mode-test-now-point-after-longer-time ()
+  (obschanges-test--with-buffer
+   ;; Make the old datetime one character shorter, to test the point shift.
+   (goto-char (point-min))
+   (re-search-forward "Dec  2")
+   (replace-match "Dec 2")
+   (font-lock-ensure)
+   (re-search-forward "Jane Doe")
+   (let ((tail-len (- (point-max) (point))))
+     (obschanges-test--at-time (obschanges-test--stub-time 2026 12 2)
+       (obschanges-ts-mode-now))
+     (should (= (- (point-max) (point)) tail-len))
+     (should (looking-back "Jane Doe" (- (point) 8))))))
+
+(ert-deftest obschanges-ts-mode-test-now-locale-independent ()
+  (obschanges-test--with-buffer
+   (let ((system-time-locale "de_DE.UTF-8"))
+     (obschanges-test--at-time (obschanges-test--stub-time 2026 12 2)
+       (should (equal (obschanges-ts-mode--now-string)
+                      "Wed Dec  2 07:06:28 UTC 2026"))
+       (should (equal (let ((system-time-locale "es_ES.UTF-8"))
+                        (obschanges-ts-mode--now-string))
+                      "Wed Dec  2 07:06:28 UTC 2026"))))))
+
+(ert-deftest obschanges-ts-mode-test-now-outside-entry ()
+  (skip-unless (treesit-ready-p 'obschanges t))
+  (with-temp-buffer
+    (insert "just some text\n")
+    (obschanges-ts-mode)
+    (goto-char (point-min))
+    (let ((before (buffer-string)))
+      (should-error (obschanges-ts-mode-now) :type 'user-error)
+      (should (equal (buffer-string) before))))
+  (with-temp-buffer
+    (obschanges-ts-mode)
+    (should-error (obschanges-ts-mode-now) :type 'user-error)
+    (should (equal (buffer-string) ""))))
+
+(ert-deftest obschanges-ts-mode-test-now-unbound-by-default ()
+  (should-not (where-is-internal 'obschanges-ts-mode-now obschanges-ts-mode-map)))
+
 (provide 'obschanges-ts-mode-tests)
 ;;; obschanges-ts-mode-tests.el ends here
